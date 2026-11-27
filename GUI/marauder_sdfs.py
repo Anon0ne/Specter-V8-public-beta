@@ -211,6 +211,10 @@ class SDFiles:
         self._run("cat", _quote(path), on_line=lines.append)
         return "\n".join(lines[1:] if lines and lines[0].startswith("#") else lines)
 
+    def stat(self, path: str) -> str:
+        """Return the device's raw `stat` line for a path (e.g. 'F <name> <size> ...')."""
+        return self._run("stat", _quote(path))
+
     # ---- transfers -------------------------------------------------------
 
     def download(self, remote: str, local: str, progress: Progress = None) -> int:

@@ -279,6 +279,27 @@ bool EvilPortal::setHtml() {
       index_html[MAX_HTML_SIZE - 1] = '\0';
     #endif
     this->has_html = true;
+    // Portal template lint: warn (don't block) if the page has no field whose
+    // name matches a credential key the /get handler captures. Catches a
+    // template that can never collect anything before it is deployed live.
+    {
+      String probe = html;            // small (< MAX_HTML_SIZE); copy is fine
+      probe.toLowerCase();
+      static const char* kCaptureKeys[] =
+        {"email", "username", "user", "login", "password", "pass"};
+      bool hasField = false;
+      for (const char* k : kCaptureKeys) {
+        if (probe.indexOf(String("name=\"") + k + "\"") >= 0 ||
+            probe.indexOf(String("name='") + k + "'") >= 0 ||
+            probe.indexOf(String("name=") + k) >= 0) {
+          hasField = true;
+          break;
+        }
+      }
+      if (!hasField)
+        Serial.println(F("@PORTAL:WARN NO_CAPTURE_FIELDS "
+                         "template has no email/username/password input"));
+    }
     #ifndef MARAUDER_V8
       Serial.println("html set");
     #endif

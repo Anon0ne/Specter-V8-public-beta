@@ -40,6 +40,11 @@ or live captures to public issues.
 - **Portal telemetry** — the firmware emits machine‑readable `@PORTAL:STEP / ACCEPT /
   REJECT / ERROR` events, and the GUI surfaces them live in its Event Log (bring‑up
   progress, accept/reject counters, and a "switch to Red Team" hint when blocked).
+- **Template lint** — loading a portal template with no email/username/password field
+  warns `@PORTAL:WARN NO_CAPTURE_FIELDS`, so you never deploy a page that can't capture.
+- **GUI Evil Portal panel** — a dedicated sidebar panel: browse SD templates (recursive),
+  filter, offline sandboxed preview, type a WiFi name or clone an AP (Evil Twin), start/stop,
+  and watch live status. Plus a **Sync UTC** button so SD files get correct timestamps.
 
 ### Firmware feature set
 | Area | Features |

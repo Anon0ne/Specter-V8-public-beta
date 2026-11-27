@@ -194,6 +194,7 @@ class WorkspaceGUI(MarauderGUI):
             self._nav_buttons[key] = button
         label('WORKSPACE')
         nav('home','WiFi recon',self._show_workspace)
+        nav('portal','Evil Portal',self.open_portal)
         nav('ble','BLE devices',self.open_ble_devices)
         nav('sd','SD files',self.open_sd_browser)
         nav('sessions','Sessions',self._session_actions)
@@ -374,6 +375,11 @@ class WorkspaceGUI(MarauderGUI):
             if page is None:
                 return
         self._show_page(page,key)
+
+    def open_portal(self):
+        import marauder_portals
+        self._open_tool('portal',
+                        lambda: marauder_portals.build_page(self, self._new_tool_window()))
 
     def open_ai_dialog(self):
         self._open_tool('ai',super().open_ai_dialog)

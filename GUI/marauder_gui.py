@@ -503,6 +503,9 @@ class MarauderGUI(tk.Tk):
         ttk.Button(evh, text="Clear", command=self._clear_eventlog).pack(side="right")
         self.evlog_status = ttk.Label(evh, text="", style="CardMuted.TLabel")
         self.evlog_status.pack(side="right", padx=10)
+        # Live Evil Portal capture counters (updated from @PORTAL telemetry).
+        self.portal_status = ttk.Label(evh, text="Portal: idle", style="CardMuted.TLabel")
+        self.portal_status.pack(side="right", padx=10)
 
         ewrap = ttk.Frame(ev, style="Card.TFrame")
         ewrap.pack(fill="both", expand=True, padx=10, pady=(0, 10))
@@ -520,6 +523,111 @@ class MarauderGUI(tk.Tk):
         self.eventlog.configure(state="disabled")
 
         self._build_targets_tab(nb)
+        portal = ttk.Frame(nb, style="Card.TFrame")
+        nb.add(portal, text="Evil Portal")
+        self._build_portal_controls(portal)
+
+    # ---- Evil Portal panel (configure + launch + live status) -----------
+    def _build_portal_controls(self, pt):
+        """Build the Evil Portal control panel into the given parent frame.
+        Used both as a notebook tab (base GUI) and a sidebar dialog (workspace)."""
+        ttk.Label(pt, text="Configure and launch the captive portal. "
+                  "Authorized testing / labs only.",
+                  style="CardMuted.TLabel").pack(fill="x", padx=10, pady=(8, 2))
+
+        # Template row.
+        row1 = ttk.Frame(pt, style="Card.TFrame")
+        row1.pack(fill="x", padx=10, pady=4)
+        ttk.Label(row1, text="Template:", style="Card.TLabel").pack(side="left")
+        self.portal_template_var = tk.StringVar()
+        self.portal_template_cb = ttk.Combobox(row1, textvariable=self.portal_template_var,
+                                                width=36)
+        self.portal_template_cb.pack(side="left", padx=8)
+        ttk.Button(row1, text="↻ List SD",
+                   command=self._portal_list_templates).pack(side="left")
+        ttk.Button(row1, text="Set HTML",
+                   command=self._portal_set_html).pack(side="left", padx=8)
+
+        # SSID / clone row.
+        row2 = ttk.Frame(pt, style="Card.TFrame")
+        row2.pack(fill="x", padx=10, pady=4)
+        ttk.Label(row2, text="Clone AP #:", style="Card.TLabel").pack(side="left")
+        self.portal_clone_var = tk.StringVar()
+        ttk.Entry(row2, textvariable=self.portal_clone_var, width=8).pack(side="left", padx=8)
+        ttk.Button(row2, text="Clone → Evil Twin",
+                   command=self._portal_clone).pack(side="left")
+        ttk.Label(row2, text="(scan in Targets first; uses the template above)",
+                  style="CardMuted.TLabel").pack(side="left", padx=8)
+
+        # Launch row.
+        row3 = ttk.Frame(pt, style="Card.TFrame")
+        row3.pack(fill="x", padx=10, pady=(6, 4))
+        ttk.Button(row3, text="▶ Start Portal", style="Accent.TButton",
+                   command=self._portal_start).pack(side="left")
+        ttk.Button(row3, text="■ Stop", style="Stop.TButton",
+                   command=self.stop_running).pack(side="left", padx=8)
+        ttk.Button(row3, text="Enable Red Team",
+                   command=lambda: self._do_send("team red")).pack(side="left")
+
+        # Status panel.
+        stat = ttk.Frame(pt, style="Card.TFrame")
+        stat.pack(fill="x", padx=10, pady=(10, 8))
+        self.portal_state_lbl = ttk.Label(stat, text="State: idle", style="Card.TLabel")
+        self.portal_state_lbl.pack(anchor="w")
+        self.portal_counts_lbl = ttk.Label(stat, text="Accepted ✓0    Rejected ✗0    "
+                                            "Saved 0", style="Card.TLabel")
+        self.portal_counts_lbl.pack(anchor="w", pady=(2, 0))
+        self.portal_info_lbl = ttk.Label(stat, text="SSID: —    IP: —    "
+                                         "Template: —", style="CardMuted.TLabel")
+        self.portal_info_lbl.pack(anchor="w", pady=(2, 0))
+        self.portal_loot_lbl = ttk.Label(stat, text="Loot: —", style="CardMuted.TLabel")
+        self.portal_loot_lbl.pack(anchor="w", pady=(2, 0))
+        ttk.Label(pt, text="Captured credentials are written to the SD loot file above "
+                  "(not shown here). Live counts update from device telemetry.",
+                  style="CardMuted.TLabel", wraplength=720).pack(fill="x", padx=10, pady=(0, 8))
+
+    def _portal_list_templates(self):
+        """Ask the device for an SD listing, then fill the template dropdown."""
+        if not self.dev:
+            messagebox.showinfo("Not connected", "Connect to the Marauder first.")
+            return
+        self._do_send("ls")
+        self.after(700, self._portal_fill_templates)
+
+    def _portal_fill_templates(self):
+        rows = getattr(self, "_sd_rows", []) or []
+        names = []
+        for entry in rows:
+            name = entry[0] if isinstance(entry, (tuple, list)) else str(entry)
+            base = name.rstrip("/").split("/")[-1]
+            if base.lower().endswith((".html", ".htm")):
+                names.append(base)
+        names = sorted(dict.fromkeys(names))
+        if names:
+            self.portal_template_cb.configure(values=names)
+            if not self.portal_template_var.get():
+                self.portal_template_var.set(names[0])
+
+    def _portal_set_html(self):
+        tpl = self.portal_template_var.get().strip()
+        if not tpl:
+            messagebox.showinfo("No template", "Pick or type an HTML template first.")
+            return
+        self._do_send(f"evilportal -c sethtml {tpl}")
+
+    def _portal_clone(self):
+        idx = self.portal_clone_var.get().strip()
+        if not idx.isdigit():
+            messagebox.showinfo("AP index", "Enter the AP's list index (scan in Targets first).")
+            return
+        tpl = self.portal_template_var.get().strip()
+        cmd = f"apclone -a {idx}" + (f" -w {tpl}" if tpl else "")
+        self._do_send(cmd, event_kind="START")
+
+    def _portal_start(self):
+        tpl = self.portal_template_var.get().strip()
+        cmd = "evilportal -c start" + (f" -w {tpl}" if tpl else "")
+        self._do_send(cmd, event_kind="START")
 
     # ---- Targets tab (multi-select → select -a/-s) ----------------------
     def _build_targets_tab(self, nb):
@@ -1152,6 +1260,13 @@ class MarauderGUI(tk.Tk):
     def _ingest(self, chunk):
         self._emit(chunk, None)
         self._record_event("rx", chunk)
+        # Feed the Evil Portal page's live-status reader, when it is open.
+        reply = getattr(self, "_portal_reply", None)
+        if reply:
+            try:
+                reply(chunk)
+            except Exception:
+                pass
         # Line-buffer for parsing. Each line is isolated so one bad line can
         # never interrupt console rendering or freeze the receive loop.
         self._line_buf += chunk
@@ -1210,24 +1325,71 @@ class MarauderGUI(tk.Tk):
             self.log_event("PORTAL",
                            f"submission accepted (valid) — accepted={self._portal_accepts} "
                            f"rejected={getattr(self, '_portal_rejects', 0)}")
+            self._portal_set_status("capturing")
         elif body.startswith("REJECT"):
             self._portal_rejects = getattr(self, "_portal_rejects", 0) + 1
             reason = body[len("REJECT"):].strip() or "format"
             self.log_event("PORTAL",
                            f"submission rejected ({reason}) — accepted={getattr(self, '_portal_accepts', 0)} "
                            f"rejected={self._portal_rejects}")
+            self._portal_set_status("capturing")
+        elif body.startswith("WARN"):
+            self.log_event("PORTAL", f"WARN {body[len('WARN'):].strip()}")
         elif body.startswith("ERROR"):
-            self.log_event("PORTAL", f"ERROR {body[len('ERROR'):].strip()}")
+            code = body[len("ERROR"):].strip()
+            self.log_event("PORTAL", f"ERROR {code}")
+            self._portal_set_status(f"error: {code}")
         elif body.startswith("STEP"):
             step = body[len("STEP"):].strip()
             low = step.lower()
             if ("fail" in low or "warn" in low or step.endswith("OK")
                     or low.startswith("dhcp") or low.startswith("softap")):
                 self.log_event("PORTAL", f"step {step}")
+            if low.startswith("begin"):
+                self._portal_set_status("starting")
         elif body.startswith("CONFIGURED"):
             self.log_event("PORTAL", "template/SSID configured")
         elif body.startswith("STATUS"):
             self.log_event("PORTAL", "ready")
+            payload = body[len("STATUS"):].strip()
+            try:
+                import json as _json
+                info = _json.loads(payload)
+            except Exception:
+                info = None
+            if isinstance(info, dict):
+                self._portal_info = info
+                self._portal_saved = info.get("saved", getattr(self, "_portal_saved", 0))
+            self._portal_set_status("up")
+
+    def _portal_set_status(self, state=None):
+        """Refresh the Event Log counter and the Evil Portal tab status labels.
+        Best-effort; safe before the widgets exist."""
+        if state is not None:
+            self._portal_state = state
+        state = getattr(self, "_portal_state", "idle")
+        accepts = getattr(self, "_portal_accepts", 0)
+        rejects = getattr(self, "_portal_rejects", 0)
+        saved = getattr(self, "_portal_saved", 0)
+        info = getattr(self, "_portal_info", {}) or {}
+        dash = "—"
+        label = getattr(self, "portal_status", None)
+        if label is not None:
+            try:
+                label.configure(text=f"Portal: {state}  ✓{accepts} ✗{rejects}")
+            except Exception:
+                pass
+        if getattr(self, "portal_state_lbl", None) is not None:
+            try:
+                self.portal_state_lbl.configure(text=f"State: {state}")
+                self.portal_counts_lbl.configure(
+                    text=f"Accepted ✓{accepts}    Rejected ✗{rejects}    Saved {saved}")
+                self.portal_info_lbl.configure(
+                    text=f"SSID: {info.get('ssid', dash)}    IP: {info.get('ip', dash)}    "
+                         f"Template: {info.get('template', dash)}")
+                self.portal_loot_lbl.configure(text=f"Loot: {info.get('loot', dash)}")
+            except Exception:
+                pass
 
     def _track_list_line(self, line):
         """Parse `list -a/-s/-c` output into self._lists. Returns True if changed.
@@ -2921,10 +3083,17 @@ class MarauderGUI(tk.Tk):
                            f"{(total - used) / 1048576:.1f} MB free")
             self._sd_job(lambda fs: fs.df(), done, "Disk usage")
 
+        def sync_clock():
+            if not self.dev:
+                messagebox.showinfo("Not connected", "Connect to the Marauder first.")
+                return
+            self._do_send(f"clock set {int(time.time())}")
+            status.set("Sent UTC time sync — files saved from now on will be dated correctly.")
+
         for text, command in (("Download", download), ("Upload", upload), ("New folder", new_folder),
                               ("Rename / move", lambda: move_or_copy(False)),
                               ("Copy", lambda: move_or_copy(True)), ("Delete", delete),
-                              ("Disk usage", disk_usage)):
+                              ("Disk usage", disk_usage), ("Sync UTC", sync_clock)):
             ttk.Button(bar, text=text, command=command).pack(side="left")
         tree.bind("<Double-1>", open_item)
         tree.bind("<Delete>", lambda _e: delete())
