@@ -1,0 +1,39 @@
+name: Beta auto-expire
+
+# Flips this public beta repository to PRIVATE once the beta window closes.
+# Requires a repository secret BETA_EXPIRE_TOKEN: a token with permission to
+# change repository visibility (fine-grained PAT with "Administration: write"
+# on this repo, or a classic PAT with the `repo` scope). The default
+# GITHUB_TOKEN cannot change visibility, which is why a PAT is needed.
+
+on:
+  schedule:
+    - cron: '0 12 * * *'   # daily at 12:00 UTC
+  workflow_dispatch: {}      # allow a manual run/test
+
+permissions:
+  contents: read
+
+jobs:
+  expire:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Make repo private after the beta window
+        env:
+          GH_TOKEN: ${{ secrets.BETA_EXPIRE_TOKEN }}
+        run: |
+          set -euo pipefail
+          EXPIRE="2026-12-17"              # beta ends; repo goes private on/after this (UTC)
+          TODAY="$(date -u +%F)"
+          if [[ "$TODAY" < "$EXPIRE" ]]; then
+            echo "Beta still active (today $TODAY < $EXPIRE). Nothing to do."
+            exit 0
+          fi
+          if [[ -z "${GH_TOKEN:-}" ]]; then
+            echo "::error::BETA_EXPIRE_TOKEN secret is not set; cannot change visibility." >&2
+            exit 1
+          fi
+          echo "Beta window closed ($TODAY >= $EXPIRE). Setting repository private."
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}" -F private=true
+          echo "Repository is now private. Disabling further Actions runs."
+          gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/permissions" -F enabled=false || true
