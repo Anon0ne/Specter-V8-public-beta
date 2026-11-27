@@ -1,10 +1,16 @@
-# Marauder V8 Control — 0.4.2b Beta
+# Specter V8 companion GUI — public beta
 
-0.4.2b Beta improves reliability and GPS/wardrive controls. The major Workspace GUI remains experimental; community feedback will determine whether we retain it. Read [development changes](CHANGELOG-development.md), [audit and plan](docs/AUDIT_AND_PLAN.md), [firmware comparison](docs/COMMAND_COMPARISON.md), and [validation](docs/VALIDATION.md).
+**Officially supported hardware: Marauder V8 / ESP32-C5 only.** Some other
+Marauder and ESP hardware could possibly work over serial, but it is untested
+and unsupported. No compatibility or flashing support is promised for it.
 
-![Workspace GUI](docs/screenshots/workspace-0.4.2b.png)
+For Specter-specific features, use the matching
+[Specter V8 firmware release](https://github.com/Anon0ne/Specter-V8/releases).
+**That firmware is strictly for Marauder V8 hardware, regardless of whether this
+GUI happens to connect to another device.**
 
-_The Workspace interface (illustrative data, device disconnected)._
+This is a testing prerelease. Read [known limitations](docs/PUBLIC_BETA.md),
+including a reported second-start portal DHCP issue. Heatmap is not included.
 
 ## What it does
 
@@ -42,7 +48,15 @@ Common device commands: `recon wifi` / `recon ble` (discover), `list -a/-s/-c/-b
 
 ## Run and build
 
-Windows portable package: extract and run MarauderV8-Control.exe. Source: install requirements.txt and launch marauder_workspace.py. BUILD_AND_INSTALL.cmd builds and installs the Marauder V8 Control shortcut. For the repeatable tested build, use Python 3.12.10 x64:
+Windows test packages include `INSTALL_WINDOWS.cmd`: extract the entire package
+and run it to install the EXE and Desktop/Start Menu shortcuts without Python.
+For portable use, launch `MarauderV8-Control.exe` directly. The public package
+includes shared Specter controls; it does not bundle the private Pro add-on.
+See [Windows instructions](WINDOWS_INSTALL.txt) and
+[verification coverage](docs/WINDOWS_VERIFICATION.md).
+
+Source: install requirements.txt and launch marauder_workspace.py.
+`BUILD_AND_INSTALL.cmd` builds from source and uses the same Windows installer. For the repeatable tested build, use Python 3.12.10 x64:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BUILD_REPRODUCIBLE.ps1
@@ -50,7 +64,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BUILD_REPRODUCIBLE.ps1
 
 Add `-EnableNPU` to include the optional runtime, or `-PythonExe "C:\path\to\python.exe"` if the Python launcher is unavailable. Models remain separate downloads. The script creates a fresh virtual environment, installs pinned packages, checks dependencies, runs tests and builds the standalone executable. Repeatable inputs do not imply a byte-for-byte identical EXE; packaging metadata and the Windows build host can affect hashes.
 
-Linux source: `bash INSTALL_AND_RUN.sh`, or install requirements.txt in a virtual environment and run marauder_workspace.py. Linux execution has not been tested here.
+Linux source: `bash INSTALL_AND_RUN.sh`, or install requirements.txt in a virtual environment and run marauder_workspace.py. Linux source operation and offline page tests passed; physical USB/radio acceptance remains device-specific.
 
 ## Passive analysis boundary
 
@@ -70,9 +84,21 @@ Dark Workspace navigation, manual command catalog, Wi-Fi/BLE inventories, RF das
 
 Community resources: [Contributing](CONTRIBUTING.md), [Code of conduct](CODE_OF_CONDUCT.md), [Security](SECURITY.md), [Support](SUPPORT.md).
 
-## Premium
+## Public beta scope
 
-The community edition stays free and open source under the MIT license. **Heatmap mapping** (live WiFi signal heatmaps over GPS while you wardrive, with GeoJSON / KML / HTML reports) is a Premium feature that ships as a separately licensed add-on. Without it, the sidebar shows the Heatmap page as locked with an upgrade link; no premium code or license checks are included in this repository.
+This beta includes the Specter V8 companion pages but excludes Heatmap, the
+Premium navigation/upgrade screen and private Pro plugin loading. The separate
+MarauderGUIPro application and licensing infrastructure remain outside this
+beta. See `docs/PUBLIC_BETA.md` for scope, installation and validation gates.
+
+
+## Premium Heatmap membership
+
+Heatmap is not included in the public beta. It is available only with a premium
+membership purchased directly from [Anon0ne](https://github.com/Anon0ne).
+Contact Anon0ne directly for membership details, pricing and access to the
+separate premium edition. No premium code or licensing service is bundled here.
+
 
 ## Online AI without a GPU
 

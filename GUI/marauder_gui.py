@@ -21,6 +21,7 @@ against devices and networks you own or have explicit written permission to test
 
 from __future__ import annotations
 from app_paths import APP_DIR
+from marauder_specter import starts_job, stop_command
 
 import os
 import re
@@ -36,7 +37,7 @@ import datetime as _dt
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
-__version__ = "0.4.3"
+__version__ = "0.4.4-beta.1"
 AUTHOR = "Justin Funderburk"
 CONTACT = "justin@bizhostnc.com"
 
@@ -140,9 +141,11 @@ def redact(cmd: str) -> str:
 def command_runs(base: str) -> bool:
     """True if `base` starts a long-running operation that needs a Stop."""
     toks = base.strip().split()
+    if toks[:1] == ["evilportal"]:
+        return toks[1:3] == ["-c", "start"]
     if toks[:1] == ["recon"] and toks[1:2] in (["wifi"], ["ble"]):
         return True
-    return base.strip() in {"gpsdata", "gps -t"} or base.strip().startswith(RUNNING_PREFIXES)
+    return starts_job(base) or base.strip() in {"gpsdata", "gps -t"} or base.strip().startswith(RUNNING_PREFIXES)
 
 
 
@@ -503,9 +506,6 @@ class MarauderGUI(tk.Tk):
         ttk.Button(evh, text="Clear", command=self._clear_eventlog).pack(side="right")
         self.evlog_status = ttk.Label(evh, text="", style="CardMuted.TLabel")
         self.evlog_status.pack(side="right", padx=10)
-        # Live Evil Portal capture counters (updated from @PORTAL telemetry).
-        self.portal_status = ttk.Label(evh, text="Portal: idle", style="CardMuted.TLabel")
-        self.portal_status.pack(side="right", padx=10)
 
         ewrap = ttk.Frame(ev, style="Card.TFrame")
         ewrap.pack(fill="both", expand=True, padx=10, pady=(0, 10))
@@ -523,111 +523,6 @@ class MarauderGUI(tk.Tk):
         self.eventlog.configure(state="disabled")
 
         self._build_targets_tab(nb)
-        portal = ttk.Frame(nb, style="Card.TFrame")
-        nb.add(portal, text="Evil Portal")
-        self._build_portal_controls(portal)
-
-    # ---- Evil Portal panel (configure + launch + live status) -----------
-    def _build_portal_controls(self, pt):
-        """Build the Evil Portal control panel into the given parent frame.
-        Used both as a notebook tab (base GUI) and a sidebar dialog (workspace)."""
-        ttk.Label(pt, text="Configure and launch the captive portal. "
-                  "Authorized testing / labs only.",
-                  style="CardMuted.TLabel").pack(fill="x", padx=10, pady=(8, 2))
-
-        # Template row.
-        row1 = ttk.Frame(pt, style="Card.TFrame")
-        row1.pack(fill="x", padx=10, pady=4)
-        ttk.Label(row1, text="Template:", style="Card.TLabel").pack(side="left")
-        self.portal_template_var = tk.StringVar()
-        self.portal_template_cb = ttk.Combobox(row1, textvariable=self.portal_template_var,
-                                                width=36)
-        self.portal_template_cb.pack(side="left", padx=8)
-        ttk.Button(row1, text="↻ List SD",
-                   command=self._portal_list_templates).pack(side="left")
-        ttk.Button(row1, text="Set HTML",
-                   command=self._portal_set_html).pack(side="left", padx=8)
-
-        # SSID / clone row.
-        row2 = ttk.Frame(pt, style="Card.TFrame")
-        row2.pack(fill="x", padx=10, pady=4)
-        ttk.Label(row2, text="Clone AP #:", style="Card.TLabel").pack(side="left")
-        self.portal_clone_var = tk.StringVar()
-        ttk.Entry(row2, textvariable=self.portal_clone_var, width=8).pack(side="left", padx=8)
-        ttk.Button(row2, text="Clone → Evil Twin",
-                   command=self._portal_clone).pack(side="left")
-        ttk.Label(row2, text="(scan in Targets first; uses the template above)",
-                  style="CardMuted.TLabel").pack(side="left", padx=8)
-
-        # Launch row.
-        row3 = ttk.Frame(pt, style="Card.TFrame")
-        row3.pack(fill="x", padx=10, pady=(6, 4))
-        ttk.Button(row3, text="▶ Start Portal", style="Accent.TButton",
-                   command=self._portal_start).pack(side="left")
-        ttk.Button(row3, text="■ Stop", style="Stop.TButton",
-                   command=self.stop_running).pack(side="left", padx=8)
-        ttk.Button(row3, text="Enable Red Team",
-                   command=lambda: self._do_send("team red")).pack(side="left")
-
-        # Status panel.
-        stat = ttk.Frame(pt, style="Card.TFrame")
-        stat.pack(fill="x", padx=10, pady=(10, 8))
-        self.portal_state_lbl = ttk.Label(stat, text="State: idle", style="Card.TLabel")
-        self.portal_state_lbl.pack(anchor="w")
-        self.portal_counts_lbl = ttk.Label(stat, text="Accepted ✓0    Rejected ✗0    "
-                                            "Saved 0", style="Card.TLabel")
-        self.portal_counts_lbl.pack(anchor="w", pady=(2, 0))
-        self.portal_info_lbl = ttk.Label(stat, text="SSID: —    IP: —    "
-                                         "Template: —", style="CardMuted.TLabel")
-        self.portal_info_lbl.pack(anchor="w", pady=(2, 0))
-        self.portal_loot_lbl = ttk.Label(stat, text="Loot: —", style="CardMuted.TLabel")
-        self.portal_loot_lbl.pack(anchor="w", pady=(2, 0))
-        ttk.Label(pt, text="Captured credentials are written to the SD loot file above "
-                  "(not shown here). Live counts update from device telemetry.",
-                  style="CardMuted.TLabel", wraplength=720).pack(fill="x", padx=10, pady=(0, 8))
-
-    def _portal_list_templates(self):
-        """Ask the device for an SD listing, then fill the template dropdown."""
-        if not self.dev:
-            messagebox.showinfo("Not connected", "Connect to the Marauder first.")
-            return
-        self._do_send("ls")
-        self.after(700, self._portal_fill_templates)
-
-    def _portal_fill_templates(self):
-        rows = getattr(self, "_sd_rows", []) or []
-        names = []
-        for entry in rows:
-            name = entry[0] if isinstance(entry, (tuple, list)) else str(entry)
-            base = name.rstrip("/").split("/")[-1]
-            if base.lower().endswith((".html", ".htm")):
-                names.append(base)
-        names = sorted(dict.fromkeys(names))
-        if names:
-            self.portal_template_cb.configure(values=names)
-            if not self.portal_template_var.get():
-                self.portal_template_var.set(names[0])
-
-    def _portal_set_html(self):
-        tpl = self.portal_template_var.get().strip()
-        if not tpl:
-            messagebox.showinfo("No template", "Pick or type an HTML template first.")
-            return
-        self._do_send(f"evilportal -c sethtml {tpl}")
-
-    def _portal_clone(self):
-        idx = self.portal_clone_var.get().strip()
-        if not idx.isdigit():
-            messagebox.showinfo("AP index", "Enter the AP's list index (scan in Targets first).")
-            return
-        tpl = self.portal_template_var.get().strip()
-        cmd = f"apclone -a {idx}" + (f" -w {tpl}" if tpl else "")
-        self._do_send(cmd, event_kind="START")
-
-    def _portal_start(self):
-        tpl = self.portal_template_var.get().strip()
-        cmd = "evilportal -c start" + (f" -w {tpl}" if tpl else "")
-        self._do_send(cmd, event_kind="START")
 
     # ---- Targets tab (multi-select → select -a/-s) ----------------------
     def _build_targets_tab(self, nb):
@@ -676,11 +571,50 @@ class MarauderGUI(tk.Tk):
         self.tgt_tree.pack(side="left", fill="both", expand=True)
         self._targets_sync_actions()
 
+    def _clear_device_lists(self):
+        for kind in getattr(self,'_lists',{}): self._lists[kind] = {}
+        self._parse_mode = None
+        if getattr(self,'tgt_tree',None) is not None:self._targets_populate()
+        if hasattr(self,'_active_pickers'):self._refresh_pickers()
+
+    def _clone_from_device(self,index,expected_bssid=''):
+        from marauder_ap_targets import read_ap_snapshot,resolve_clone
+        from marauder_sdfs import _quote
+        template=getattr(self,'_portal_selected_path','')
+        def snapshot(fs):
+            rows=read_ap_snapshot(fs)
+            if template:
+                info=fs.stat(template)
+                if not info.startswith('F '):raise ValueError('Selected portal template is not a file')
+                if int(info.rsplit(' ',2)[1])>=30000:raise ValueError('Selected portal template is too large')
+            return rows
+        def checked(rows):
+            self._lists['ap']=rows;self._targets_populate();self._refresh_pickers()
+            try:target=resolve_clone(rows,index,expected_bssid)
+            except ValueError as exc:messagebox.showinfo('AP clone',str(exc));return
+            if not template:
+                self._portal_ssid=target.get('ssid','')
+                if not hasattr(self,'open_portal_templates'):
+                    messagebox.showinfo('Choose a portal','Use the Workspace portal exercise page to choose an SD template first.');return
+                self.open_portal_templates()
+                self._pages['portals']._portal_ssid.set(self._portal_ssid)
+                messagebox.showinfo('Choose a portal','WiFi name selected. Choose an SD portal, then Review & Start.');return
+            if not messagebox.askyesno('Clone this AP?',
+                'WiFi: '+target.get('ssid','')+'\nBSSID: '+target['bssid']+
+                '\nPortal: '+template+'\n\nStart this portal network?'):return
+            self._do_send('apclone -a '+target['index']+' -b '+target['bssid']+' -w '+_quote(template.lstrip('/')))
+        self._sd_job(snapshot,checked,'Refresh AP clone target')
+
     def _targets_refresh(self):
         if not self.dev:
             messagebox.showinfo("Not connected", "Connect to the Marauder first.")
             return
-        self._do_send("list -s" if self.tgt_kind.get() == "sta" else "list -a")
+        if self.tgt_kind.get() == 'ap':
+            from marauder_ap_targets import read_ap_snapshot
+            def refreshed(rows):
+                self._lists['ap']=rows;self._targets_populate();self._refresh_pickers()
+            self._sd_job(read_ap_snapshot,refreshed,'Refresh device APs')
+        else:self._do_send('list -s')
 
     def _targets_populate(self):
         if getattr(self, "tgt_tree", None) is None:
@@ -721,8 +655,8 @@ class MarauderGUI(tk.Tk):
     def _targets_apaction(self, verb):
         """Send apdeauth/apclone for each highlighted AP row (by its list index).
 
-        Both firmware commands take a single 0-based AP index matching `list -a`
-        order; we fire one per selected row so a multi-select deauths each AP.
+        Clone resolves one selected AP against the current device BSSID snapshot
+        and carries the selected portal template. Multi-select is for Deauth only.
         """
         if self.tgt_kind.get() != "ap":
             messagebox.showinfo("APs only", "Switch the list to 'ap' — Deauth/Clone act on access points.")
@@ -731,6 +665,10 @@ class MarauderGUI(tk.Tk):
         if not sel:
             messagebox.showinfo("No AP", "Highlight one or more AP rows first.")
             return
+        if verb == 'apclone':
+            if len(sel)!=1:
+                messagebox.showinfo('AP clone','Choose one AP. Only one portal network can run at a time.');return
+            self._do_send('apclone -a '+sel[0]);return
         label = "Deauth" if verb == "apdeauth" else "Clone (Evil Twin)"
         names = ", ".join(self._lists.get("ap", {}).get(i, {}).get("ssid", f"#{i}") for i in sel)
         if not messagebox.askyesno(
@@ -961,6 +899,14 @@ class MarauderGUI(tk.Tk):
             elif val:
                 if spec.get("flag"):
                     parts.append(spec["flag"])
+                if spec.get('quoted'):
+                    from marauder_sdfs import _quote
+                    if len(val)>1 and val.startswith('"') and val.endswith('"'):val=val[1:-1]
+                    try: val=_quote(val)
+                    except ValueError:
+                        self.preview_var.set('');return
+                    except Exception:
+                        self.preview_var.set('');return
                 parts.append(val)
         self.preview_var.set(" ".join(parts))
 
@@ -1071,6 +1017,7 @@ class MarauderGUI(tk.Tk):
                 messagebox.showerror("Connection failed", detail)
             return
         self._connected_port = port
+        self._clear_device_lists()
         self.reader_stop.clear()
         self.reader_thread = threading.Thread(target=self._reader_loop, daemon=True)
         self.reader_thread.start()
@@ -1084,6 +1031,7 @@ class MarauderGUI(tk.Tk):
         self._cancel_surveys()
         self._line_buf = ""
         self._parse_mode = None
+        self._clear_device_lists()
         self.reader_stop.set()
         if self.reader_thread:
             self.reader_thread.join(timeout=1.0)
@@ -1165,6 +1113,20 @@ class MarauderGUI(tk.Tk):
         if not self.dev:
             messagebox.showinfo("Not connected", "Connect to the Marauder first.")
             return
+        if getattr(self, "_sd_busy", False):
+            messagebox.showinfo("SD operation", "Wait for the current SD transfer to finish.")
+            return
+        if cmd.strip().startswith('evilportal ') and getattr(self,'running',False):
+            messagebox.showinfo('Portal setup','Stop the current operation before configuring or starting the portal.')
+            return
+        if cmd.strip().startswith('apclone ') and '-b' not in cmd.split():
+            if getattr(self,'running',False):
+                messagebox.showinfo('AP clone','Stop the current operation before cloning an AP.');return
+            match=re.search(r'(?:^|\s)-a\s+(\d+)(?:\s|$)',cmd)
+            if not match:messagebox.showinfo('AP clone','Choose a valid AP index.');return
+            index=match.group(1)
+            expected=self._lists.get('ap',{}).get(index,{}).get('bssid','')
+            self._clone_from_device(index,expected);return
         shown = redact(cmd)
         try:
             self.dev.send(cmd)
@@ -1176,7 +1138,7 @@ class MarauderGUI(tk.Tk):
             if isinstance(e, (serial.SerialException, OSError)):
                 self._disconnect()
             return
-        kind = event_kind or ("START" if command_runs(cmd) else "SEND")
+        kind = event_kind or ("STOP" if cmd.strip() in {"stopble", "stopscan", "recon stop", "guardian stop", "probetwin stop", "iotrecon stop"} else "START" if command_runs(cmd) else "SEND")
         if kind == "START":
             self.running = True
             self._last_running_base = cmd
@@ -1203,7 +1165,11 @@ class MarauderGUI(tk.Tk):
             self.running = False
             self._last_running_base = ""
             return
-        stopcmd = "recon stop" if self._last_running_base.strip().startswith("recon ") else "stopscan"
+        if not self._last_running_base.strip():
+            self._do_send('stopble',event_kind='STOP')
+            self._do_send('stopscan',event_kind='STOP')
+            return
+        stopcmd = stop_command(self._last_running_base)
         self._do_send(stopcmd, event_kind="STOP")
         self.running = False
         self._last_running_base = ""
@@ -1259,14 +1225,15 @@ class MarauderGUI(tk.Tk):
 
     def _ingest(self, chunk):
         self._emit(chunk, None)
+        portal_reply=getattr(self,'_portal_reply',None)
+        if portal_reply is not None:portal_reply(chunk)
+        output = getattr(self, '_specter_output', None)
+        if output is not None and output.winfo_exists():
+            output.configure(state='normal'); output.insert('end', chunk)
+            if int(output.index('end-1c').split('.')[0]) > 2000:
+                output.delete('1.0','1000.0')
+            output.see('end'); output.configure(state='disabled')
         self._record_event("rx", chunk)
-        # Feed the Evil Portal page's live-status reader, when it is open.
-        reply = getattr(self, "_portal_reply", None)
-        if reply:
-            try:
-                reply(chunk)
-            except Exception:
-                pass
         # Line-buffer for parsing. Each line is isolated so one bad line can
         # never interrupt console rendering or freeze the receive loop.
         self._line_buf += chunk
@@ -1281,7 +1248,6 @@ class MarauderGUI(tk.Tk):
                     self._maybe_log_row(line)
                 self._harvest_ips(line)
                 self._track_gps(line)
-                self._track_portal(line)
                 if self._track_list_line(line):
                     picker_dirty = True
             except Exception:
@@ -1294,100 +1260,6 @@ class MarauderGUI(tk.Tk):
                 if self._active_pickers:
                     self._refresh_pickers()
                 self._targets_populate()
-            except Exception:
-                pass
-
-    def _track_portal(self, line):
-        """Surface firmware @PORTAL: telemetry in the Event Log.
-
-        The V8 portal emits machine-readable lines during bring-up and capture:
-          @PORTAL:STEP <name> [OK|FAIL|WARN ...]    bring-up progress
-          @PORTAL:ACCEPT                            well-formed submission stored
-          @PORTAL:REJECT <email|username|password>  malformed submission re-prompted
-          @PORTAL:ERROR <code>                      fatal bring-up error
-          @PORTAL:STATUS {json}                     ready status (ssid/ip/template)
-          @PORTAL:CONFIGURED                        template/ssid configured
-        Best-effort; the caller isolates exceptions.
-        """
-        s = line.strip()
-        while s[:1] in (">", "#"):
-            s = s[1:].lstrip()
-        # Blue/Red team guidance: an offensive module was blocked.
-        if "offensive module blocked" in s:
-            self.log_event("PORTAL",
-                           "blocked by Blue Team — send 'team red' to enable offensive modules")
-            return
-        if not s.startswith("@PORTAL:"):
-            return
-        body = s[len("@PORTAL:"):].strip()
-        if body.startswith("ACCEPT"):
-            self._portal_accepts = getattr(self, "_portal_accepts", 0) + 1
-            self.log_event("PORTAL",
-                           f"submission accepted (valid) — accepted={self._portal_accepts} "
-                           f"rejected={getattr(self, '_portal_rejects', 0)}")
-            self._portal_set_status("capturing")
-        elif body.startswith("REJECT"):
-            self._portal_rejects = getattr(self, "_portal_rejects", 0) + 1
-            reason = body[len("REJECT"):].strip() or "format"
-            self.log_event("PORTAL",
-                           f"submission rejected ({reason}) — accepted={getattr(self, '_portal_accepts', 0)} "
-                           f"rejected={self._portal_rejects}")
-            self._portal_set_status("capturing")
-        elif body.startswith("WARN"):
-            self.log_event("PORTAL", f"WARN {body[len('WARN'):].strip()}")
-        elif body.startswith("ERROR"):
-            code = body[len("ERROR"):].strip()
-            self.log_event("PORTAL", f"ERROR {code}")
-            self._portal_set_status(f"error: {code}")
-        elif body.startswith("STEP"):
-            step = body[len("STEP"):].strip()
-            low = step.lower()
-            if ("fail" in low or "warn" in low or step.endswith("OK")
-                    or low.startswith("dhcp") or low.startswith("softap")):
-                self.log_event("PORTAL", f"step {step}")
-            if low.startswith("begin"):
-                self._portal_set_status("starting")
-        elif body.startswith("CONFIGURED"):
-            self.log_event("PORTAL", "template/SSID configured")
-        elif body.startswith("STATUS"):
-            self.log_event("PORTAL", "ready")
-            payload = body[len("STATUS"):].strip()
-            try:
-                import json as _json
-                info = _json.loads(payload)
-            except Exception:
-                info = None
-            if isinstance(info, dict):
-                self._portal_info = info
-                self._portal_saved = info.get("saved", getattr(self, "_portal_saved", 0))
-            self._portal_set_status("up")
-
-    def _portal_set_status(self, state=None):
-        """Refresh the Event Log counter and the Evil Portal tab status labels.
-        Best-effort; safe before the widgets exist."""
-        if state is not None:
-            self._portal_state = state
-        state = getattr(self, "_portal_state", "idle")
-        accepts = getattr(self, "_portal_accepts", 0)
-        rejects = getattr(self, "_portal_rejects", 0)
-        saved = getattr(self, "_portal_saved", 0)
-        info = getattr(self, "_portal_info", {}) or {}
-        dash = "—"
-        label = getattr(self, "portal_status", None)
-        if label is not None:
-            try:
-                label.configure(text=f"Portal: {state}  ✓{accepts} ✗{rejects}")
-            except Exception:
-                pass
-        if getattr(self, "portal_state_lbl", None) is not None:
-            try:
-                self.portal_state_lbl.configure(text=f"State: {state}")
-                self.portal_counts_lbl.configure(
-                    text=f"Accepted ✓{accepts}    Rejected ✗{rejects}    Saved {saved}")
-                self.portal_info_lbl.configure(
-                    text=f"SSID: {info.get('ssid', dash)}    IP: {info.get('ip', dash)}    "
-                         f"Template: {info.get('template', dash)}")
-                self.portal_loot_lbl.configure(text=f"Loot: {info.get('loot', dash)}")
             except Exception:
                 pass
 
@@ -1404,6 +1276,8 @@ class MarauderGUI(tk.Tk):
         while raw[:1] == ">":
             raw = raw[1:].lstrip()
         low = raw.lower()
+        if low.startswith('esp-rom:') or low in ('#recon wifi','#scanall'):
+            self._clear_device_lists();return True
         relation = re.match(r'^\d+:\s*(ap|sta):\s*([0-9a-f:]{17})\s*->\s*(ap|sta):\s*([0-9a-f:]{17})', low)
         if relation and relation.group(1) != relation.group(3):
             station = relation.group(2) if relation.group(1) == 'sta' else relation.group(4)
@@ -2601,9 +2475,9 @@ class MarauderGUI(tk.Tk):
         pad = dict(padx=16)
 
         ttk.Label(win, text="Firmware updater", style="Title.TLabel").pack(anchor="w", pady=(16, 2), **pad)
-        ttk.Label(win, text="Flashes the official Marauder V8 build (the `_v8` asset, an ESP32-C5 image). "
-                  "The chip is auto-detected, so the architecture can't be set wrong. Keep the device "
-                  "plugged in and do not unplug it while flashing.",
+        ttk.Label(win, text="Specter beta: install a matched kit with its flash_v8.py helper. "
+                  "The online download below is upstream Marauder, not Specter. This dialog "
+                  "updates application images only; it does not install kit support images.",
                   style="CardMuted.TLabel", wraplength=620, justify="left").pack(anchor="w", **pad)
 
         portrow = ttk.Frame(win, style="Card.TFrame")
@@ -2616,7 +2490,7 @@ class MarauderGUI(tk.Tk):
 
         srcrow = ttk.Frame(win, style="Card.TFrame")
         srcrow.pack(fill="x", pady=(10, 4), **pad)
-        ttk.Button(srcrow, text="Fetch + download latest V8 firmware",
+        ttk.Button(srcrow, text="Download upstream Marauder V8 (not Specter)",
                    style="Accent.TButton", command=self._fw_fetch).pack(side="left")
         ttk.Button(srcrow, text="Browse .bin…", command=self._fw_browse).pack(side="left", padx=8)
 
@@ -2779,7 +2653,7 @@ class MarauderGUI(tk.Tk):
         if not messagebox.askyesno(
                 "Flash firmware",
                 f"Write this firmware to the Marauder on {port}?\n\n{os.path.basename(path)}{ver_note}\n\n"
-                "The chip is auto-detected. Do NOT unplug the device while flashing. Continue?"):
+                "The chip must be ESP32-C5. Do NOT unplug the device while flashing. Continue?"):
             return
         self._fw_free_port()
         self._fw_busy = True
@@ -2918,13 +2792,21 @@ class MarauderGUI(tk.Tk):
             messagebox.showinfo("Not connected", "Connect to the Marauder first.")
             return
         if getattr(self, "_sd_busy", False):
-            messagebox.showinfo(label, "Another SD operation is still running.")
+            messagebox.showinfo(label, "Another device operation is still running.")
+            return
+        if getattr(self, "running", False):
+            messagebox.showinfo(label, "Stop the current job before continuing.")
             return
         self._sd_busy = True
         device = self.dev
         self.reader_stop.set()
         if self.reader_thread:
             self.reader_thread.join(timeout=1.0)
+            if self.reader_thread.is_alive():
+                self._sd_busy = False
+                self.reader_stop.clear()
+                messagebox.showerror(label, "Serial reader is still busy; retry after it stops.")
+                return
 
         def finish(result, error):
             self._sd_busy = False
@@ -3083,17 +2965,10 @@ class MarauderGUI(tk.Tk):
                            f"{(total - used) / 1048576:.1f} MB free")
             self._sd_job(lambda fs: fs.df(), done, "Disk usage")
 
-        def sync_clock():
-            if not self.dev:
-                messagebox.showinfo("Not connected", "Connect to the Marauder first.")
-                return
-            self._do_send(f"clock set {int(time.time())}")
-            status.set("Sent UTC time sync — files saved from now on will be dated correctly.")
-
         for text, command in (("Download", download), ("Upload", upload), ("New folder", new_folder),
                               ("Rename / move", lambda: move_or_copy(False)),
                               ("Copy", lambda: move_or_copy(True)), ("Delete", delete),
-                              ("Disk usage", disk_usage), ("Sync UTC", sync_clock)):
+                              ("Disk usage", disk_usage)):
             ttk.Button(bar, text=text, command=command).pack(side="left")
         tree.bind("<Double-1>", open_item)
         tree.bind("<Delete>", lambda _e: delete())
@@ -3193,6 +3068,15 @@ class MarauderGUI(tk.Tk):
             if self._record_fp:
                 self._record_fp.close()
         finally:
+            # Cancel tool/reader timers before Tk deletes their registered commands.
+            # Otherwise a later GUI instance can receive stale Tcl callbacks.
+            try:
+                for timer in self.tk.call('after', 'info'):
+                    # Keep callback command ownership with the child widget;
+                    # its destroy() will remove that command exactly once.
+                    self.tk.call('after', 'cancel', timer)
+            except tk.TclError:
+                pass
             self.destroy()
 
 

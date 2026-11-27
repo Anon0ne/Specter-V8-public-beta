@@ -1,4 +1,5 @@
 """Marauder V8 Beta: persistent navigation and embedded tool pages."""
+import sys
 import queue
 import threading
 import webbrowser
@@ -6,7 +7,6 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 
 from marauder_gui import MarauderGUI, PALETTE, BAUD, Marauder, __version__
-import marauder_premium
 
 REPO_URL = "https://github.com/Anon0ne/marauder-v8-gui"
 GUIDE_URL = REPO_URL + "/blob/main/docs/USER_GUIDE.md"
@@ -81,7 +81,7 @@ class WorkspaceGUI(MarauderGUI):
         height = min(860, self.winfo_screenheight()-100)
         self.geometry(f'{width}x{height}')
         self.minsize(1080, 720)
-        self.title(f'Marauder V8 Workspace — {__version__}')
+        self.title(f"Specter V8 Public Beta — {__version__}")
 
     def _build_style(self):
         super()._build_style()
@@ -127,11 +127,13 @@ class WorkspaceGUI(MarauderGUI):
                  font=('Segoe UI',24)).pack(side='left', padx=(0,12))
         brand = ttk.Frame(header)
         brand.pack(side='left')
-        ttk.Label(brand, text='MARAUDER    V8 / 0.4.3', font=('Segoe UI',15,'bold')).pack(anchor='w')
+        ttk.Label(brand, text=f'SPECTER    V8 / {__version__}', font=('Segoe UI',15,'bold')).pack(anchor='w')
         ttk.Label(brand, text='Radio reconnaissance workspace', style='Muted.TLabel').pack(anchor='w')
         self.connect_btn = ttk.Button(header, text='Connect', style='Accent.TButton',
                                        command=self.toggle_connection)
         self.connect_btn.pack(side='right', padx=(12,0))
+        self.stop_all_btn = ttk.Button(header,text='Stop active job',command=self.stop_running)
+        self.stop_all_btn.pack(side='right',padx=(8,0))
         self.status = ttk.Label(header, text='● Disconnected', style='Muted.TLabel')
         self.status.pack(side='right', padx=12)
         settings = ttk.Menubutton(header, text='Connection ▾')
@@ -154,7 +156,6 @@ class WorkspaceGUI(MarauderGUI):
         self.baud_cb = ttk.Combobox(header, state='readonly', values=['9600','115200','230400','921600'])
         self.baud_cb.set(str(BAUD))
         self.ac_chk = ttk.Checkbutton(header, variable=self.autoconnect)
-        self.stop_all_btn = ttk.Button(header, text='Stop', command=self.stop_running)
         ttk.Separator(self).pack(fill='x')
 
     def _connection_settings(self):
@@ -183,9 +184,17 @@ class WorkspaceGUI(MarauderGUI):
     def _build_body(self):
         outer = tk.Frame(self, bg=PALETTE['bg'])
         outer.pack(fill='both', expand=True)
-        sidebar = tk.Frame(outer, bg=PALETTE['panel'], width=210, padx=12, pady=20)
-        sidebar.pack(side='left', fill='y')
-        sidebar.pack_propagate(False)
+        side = tk.Frame(outer, bg=PALETTE['panel'], width=230)
+        side.pack(side='left',fill='y'); side.pack_propagate(False)
+        canvas = tk.Canvas(side,bg=PALETTE['panel'],highlightthickness=0,width=212)
+        scroll = ttk.Scrollbar(side,orient='vertical',command=canvas.yview)
+        scroll.pack(side='right',fill='y');canvas.pack(side='left',fill='both',expand=True)
+        canvas.configure(yscrollcommand=scroll.set)
+        sidebar = tk.Frame(canvas,bg=PALETTE['panel'],padx=12,pady=16)
+        window = canvas.create_window(0,0,window=sidebar,anchor='nw')
+        sidebar.bind('<Configure>',lambda _e:canvas.configure(scrollregion=canvas.bbox('all')))
+        canvas.bind('<Configure>',lambda e:canvas.itemconfigure(window,width=e.width))
+        self._sidebar_canvas = canvas
         def label(text):
             ttk.Label(sidebar, text=text, style='Muted.TLabel', font=('Segoe UI',9)).pack(anchor='w', padx=10, pady=(0,10))
         def nav(key, text, command):
@@ -194,9 +203,10 @@ class WorkspaceGUI(MarauderGUI):
             self._nav_buttons[key] = button
         label('WORKSPACE')
         nav('home','WiFi recon',self._show_workspace)
-        nav('portal','Evil Portal',self.open_portal)
         nav('ble','BLE devices',self.open_ble_devices)
         nav('sd','SD files',self.open_sd_browser)
+        nav('portals','Portal exercise',self.open_portal_templates)
+        nav('specter','Specter firmware',self.open_specter)
         nav('sessions','Sessions',self._session_actions)
         ttk.Separator(sidebar).pack(fill='x', padx=10, pady=18)
         label('TOOLS')
@@ -206,10 +216,6 @@ class WorkspaceGUI(MarauderGUI):
         nav('survey','Automated Survey',self.open_survey)
         nav('firmware','Firmware',self.open_firmware_dialog)
         nav('pcap','PCAP Inspector',self.open_pcap_dialog)
-        ttk.Separator(sidebar).pack(fill='x', padx=10, pady=18)
-        label('PREMIUM')
-        self._premium = marauder_premium.load_plugin()
-        nav('heatmap','Heatmap mapping' if self._premium else 'Heatmap mapping  🔒',self.open_heatmap)
         ttk.Label(sidebar, text='ESP32 Marauder V8\nUSB serial', style='Muted.TLabel').pack(side='bottom', anchor='w', padx=10, pady=8)
         main = tk.Frame(outer, bg=PALETTE['bg'], padx=22, pady=20)
         main.pack(side='left', fill='both', expand=True)
@@ -376,16 +382,19 @@ class WorkspaceGUI(MarauderGUI):
                 return
         self._show_page(page,key)
 
-    def open_portal(self):
-        import marauder_portals
-        self._open_tool('portal',
-                        lambda: marauder_portals.build_page(self, self._new_tool_window()))
-
     def open_ai_dialog(self):
         self._open_tool('ai',super().open_ai_dialog)
 
     def open_ble_devices(self):
         self._open_tool('ble',super().open_ble_devices)
+
+    def open_portal_templates(self):
+        from marauder_portals import build_page
+        self._open_tool('portals',lambda:build_page(self,self._new_tool_window()))
+
+    def open_specter(self):
+        from marauder_specter import build_page
+        self._open_tool('specter',lambda:build_page(self,self._new_tool_window()))
 
     def open_sd_browser(self):
         self._open_tool('sd',super().open_sd_browser)
@@ -430,27 +439,6 @@ class WorkspaceGUI(MarauderGUI):
             open_external = ttk.Button(row,text='Open in Wireshark',state='disabled')
             open_external.pack(side='left',padx=12)
         self._open_tool('pcap',build)
-
-    def open_heatmap(self):
-        if self._premium is not None:
-            # The premium package checks its own license and shows activation if needed.
-            self._open_tool('heatmap',lambda: self._premium.open_feature('heatmap',self,self._new_tool_window()))
-        else:
-            self._open_tool('heatmap',lambda: self._build_premium_locked('heatmap'))
-
-    def _build_premium_locked(self,key):
-        title,summary = marauder_premium.PREMIUM_FEATURES[key]
-        page = self._new_tool_window()
-        ttk.Label(page,text=title,style='Title.TLabel').pack(anchor='w',padx=20,pady=(20,4))
-        ttk.Label(page,text='🔒  Premium feature',style='Card.TLabel',
-                  foreground=PALETTE['accent']).pack(anchor='w',padx=20)
-        ttk.Label(page,text=summary,style='CardMuted.TLabel',wraplength=620,
-                  justify='left').pack(anchor='w',padx=20,pady=(14,18))
-        ttk.Button(page,text='Upgrade to Premium',style='Accent.TButton',
-                   command=lambda: webbrowser.open(marauder_premium.UPGRADE_URL)).pack(anchor='w',padx=20)
-        ttk.Label(page,text='Already purchased? Install the Premium add-on next to the app, '
-                  'restart, and enter your license key.',style='CardMuted.TLabel',
-                  wraplength=620,justify='left').pack(anchor='w',padx=20,pady=(14,0))
 
     def _session_actions(self):
         def build():
@@ -547,6 +535,7 @@ class WorkspaceGUI(MarauderGUI):
                     messagebox.showerror('Connection failed',error)
                 return
             self.dev = device
+            self._clear_device_lists()
             self._connected_port = port
             self.reader_stop.clear()
             self.reader_thread = threading.Thread(target=self._reader_loop,daemon=True)
@@ -566,4 +555,14 @@ class WorkspaceGUI(MarauderGUI):
 
 
 if __name__ == '__main__':
-    WorkspaceGUI().mainloop()
+    if '--smoke-test' in sys.argv:
+        import argparse
+        from marauder_windows_smoke import run
+        parser = argparse.ArgumentParser()
+        parser.add_argument('--smoke-test', required=True)
+        parser.add_argument('--no-autoconnect', action='store_true')
+        args = parser.parse_args()
+        sys.exit(run(WorkspaceGUI, args.smoke_test))
+    app = WorkspaceGUI()
+    if '--no-autoconnect' in sys.argv: app.autoconnect.set(False)
+    app.mainloop()

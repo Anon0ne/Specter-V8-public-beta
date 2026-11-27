@@ -50,7 +50,7 @@ def offline_preview(source):
     return '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="'+csp+'"></head><body>'+source+'</body></html>'
 
 def build_page(app,page):
-    getattr(page, 'title', lambda *a, **k: None)('Portal exercise')
+    page.title('Portal exercise')
     bar=ttk.Frame(page);bar.pack(side='bottom',fill='x',padx=16,pady=8)
     ttk.Label(page,text='Portal exercise — choose a page, name your WiFi, start',style='Title.TLabel').pack(anchor='w',padx=16,pady=10)
     status=tk.StringVar(value='Browse templates on the device SD card, including Rian’s folders.')
