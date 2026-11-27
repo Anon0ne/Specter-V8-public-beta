@@ -1,0 +1,11 @@
+# GUI runtime
+GUI/.venv/
+GUI/logs/
+GUI/__pycache__/
+**/__pycache__/
+*.pyc
+# firmware build artifacts
+Firmware/firmware-source/build/
+Firmware/firmware-source/.pio/
+# flasher backups (never publish device backups)
+Firmware/backups/
