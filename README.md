@@ -62,9 +62,11 @@ or live captures to public issues.
 Cross‑platform control app: serial console, Targets/Sessions tabs, SD file manager,
 live portal telemetry, event log, and guided command builder. Windows and Linux.
 
-> **MITM Proxy — Pro / Premium only.** The MITM proxy is **not included in this public
-> beta build.** It ships in the separately‑licensed Pro package and is listed here only
-> so you know the capability exists.
+> **Pro / Premium only — not included in this public beta build.** These tools ship in
+> the separately‑licensed Pro package and are listed here only so you know the
+> capabilities exist:
+> - **WiFi heatmapping** — maps signal coverage and exports to WiGLE and Google Earth (KML).
+> - **MITM proxy** — on‑path traffic inspection for authorized assessments.
 
 ---
 
